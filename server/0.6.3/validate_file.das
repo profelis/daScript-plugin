@@ -52,7 +52,7 @@ let WRITE_RESULT = true
 let WRITE_RESULT_TO_FILE = false
 
 [export]
-def main() {
+def main() : int {
     var args <- get_command_line_arguments()
     var config : ValidateConfig
 
@@ -73,6 +73,15 @@ def main() {
     config.projectFile = args |> arg_value("--project-file", "")
     config.resultFile = args |> arg_value("--result", "")
 
+    if (empty(config.file)) {
+        error("--file is required\n")
+        return 1
+    }
+    if (WRITE_RESULT && empty(config.resultFile)) {
+        error("--result is required\n")
+        return 1
+    }
+
     config.noGlobalVariables = args |> has_value("--no-global-variables")
     config.noUnusedBlockArguments = args |> has_value("--no-unused-block-arguments")
     config.noUnusedFunctionArguments = args |> has_value("--no-unused-function-arguments")
@@ -90,14 +99,16 @@ def main() {
     res.dasRoot = get_das_root()
 
     let textRes = config.autoFormat ? res.autoFormat : res |> to_json()
+    var exitCode = 0
 
     if (WRITE_RESULT_TO_FILE) {
         mkdir("results")
         let fileName = file_name_to_uri(config.originalFile) |> split("/") |> back()
         fopen("results/{fileName}.json", "w") $(f) {
             if (f == null) {
-                error("unable to open file 'results/{fileName}.json'")
-                unsafe(fio::exit(1))
+                error("unable to open file 'results/{fileName}.json'\n")
+                exitCode = 1
+                return
             }
             f |> fwrite(textRes)
         }
@@ -106,12 +117,14 @@ def main() {
     if (WRITE_RESULT) {
         fopen(config.resultFile, "w") $(f) {
             if (f == null) {
-                error("unable to open file '{config.resultFile}'")
-                unsafe(fio::exit(1))
+                error("unable to open file '{config.resultFile}'\n")
+                exitCode = 1
+                return
             }
             f |> fwrite(textRes)
         }
     }
+    return exitCode
 }
 
 
