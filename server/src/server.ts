@@ -1461,7 +1461,14 @@ connection.languages.inlayHint.on(async (inlayHintParams) => {
 	const fileData = await getDocumentDataFast(inlayHintParams.textDocument.uri)
 	if (!fileData || fileData.errors.length > 0 || doc.version != fileData.fileVersion)
 		return null
+	const settings = await getDocumentSettings(inlayHintParams.textDocument.uri)
+	const maxLength = settings.inlayHints?.maxLength ?? 0
 	const res: InlayHint[] = []
+	const pushHint = (hint: InlayHint) => {
+		if (maxLength > 0 && (hint.label as string).length > maxLength)
+			return
+		res.push(hint)
+	}
 	let idx = 0
 	const n = fileData.tokens.length
 	// const tokens = new Set<string>()
@@ -1489,7 +1496,7 @@ connection.languages.inlayHint.on(async (inlayHintParams) => {
 				if (nextToken.kind != TokenKind.Typedecl || isRangeLengthZero(nextToken._range) || isPositionLessOrEqual(nextToken._range.start, token._range.start)) {
 					const short = tdkName(token.tdk)
 					// addToken(short, token)
-					res.push({
+					pushHint({
 						label: `: ${short}`,
 						position: token._range.end,
 						kind: InlayHintKind.Type,
@@ -1510,7 +1517,7 @@ connection.languages.inlayHint.on(async (inlayHintParams) => {
 				if (nextToken.kind != TokenKind.Typedecl || isRangeLengthZero(nextToken._range)) {
 					const short = tdkName(token.tdk)
 					// addToken(short, token)
-					res.push({
+					pushHint({
 						label: `: ${short}`,
 						position: closedBracketPos(doc, token._range.end),
 						kind: InlayHintKind.Type,

@@ -4,7 +4,7 @@
 	"description": "daScript language support",
 	"author": "Dmitri Granetchi",
 	"license": "MIT",
-	"version": "1.3.7",
+	"version": "1.3.8",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/profelis/daScript-plugin"
@@ -313,6 +313,13 @@
 					"type": "boolean",
 					"default": false,
 					"description": "More information in hover"
+				},
+				"dascript.inlayHints.maxLength": {
+					"scope": "resource",
+					"type": "integer",
+					"default": 0,
+					"minimum": 0,
+					"markdownDescription": "Hide type inlay hints longer than this number of characters (0 - no limit). To truncate long hints instead of hiding them, use `editor.inlayHints.maximumLength`"
 				},
 				"dascript.debug.port": {
 					"scope": "resource",

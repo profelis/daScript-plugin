@@ -14,6 +14,9 @@ export interface DasSettings {
 	hovers?: {
 		verbose?: boolean;
 	};
+	inlayHints?: {
+		maxLength?: integer; // hide hints longer than this (0 - no limit)
+	};
 	policies?: {
 		no_global_variables?: boolean;
 		no_unused_block_arguments?: boolean;
