@@ -3,3 +3,4 @@ node_modules
 client/server
 server/results
 **/.DS_Store
+.cache/

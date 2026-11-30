@@ -14,3 +14,4 @@ client/node_modules/**
 !client/node_modules/minimatch/**
 !client/node_modules/brace-expansion/**
 !client/node_modules/balanced-match/**
+**/.cache/**
