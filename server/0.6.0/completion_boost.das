@@ -157,6 +157,7 @@ struct CompletionStruct : CompletionAt {
     @optional isLambda : bool
     @optional isMacro : bool
     @optional isGenerator : bool
+    @optional isAnnotation : bool // [annotation], can't be used as a type
     @optional gen : bool
 }
 
@@ -456,7 +457,7 @@ def parse_annotation(var res : CompletionContext; ann : Annotation&) {
         }
         res.result.structs |> emplace(td)
     } else {
-        var td <- CompletionStruct(name = "{ann.name}")
+        var td <- CompletionStruct(name = "{ann.name}", isAnnotation = true)
         if (ann._module != null) {
             td.mod = "{ann._module.name}"
         }
