@@ -655,7 +655,19 @@ export const PROPERTY_SORT = '2'
 export const METHOD_SORT = '3'
 export const EXTENSION_FN_SORT = '4'
 export const OPERATOR_SORT = '5'
-export const MODULE_SORT = '6'
+// common list: visible variables, current module, required modules, builtins, keywords
+export const LOCAL_SORT = '60'
+export const CURRENT_MODULE_SORT = '61'
+export const REQUIRED_MODULE_SORT = '62'
+export const BUILTIN_SORT = '63'
+export const KEYWORD_SORT = '64'
+
+/** `uri` - file which is completed */
+export function moduleSort(at: CompletionAt, mod: string, uri: string) {
+    if (mod === '$')
+        return BUILTIN_SORT
+    return !mod || at._uri === uri ? CURRENT_MODULE_SORT : REQUIRED_MODULE_SORT
+}
 
 function addUniqueCompletionItem(res: CompletionItem[], c: CompletionItem) {
     if (!res.some(ci => ci.label === c.label))
