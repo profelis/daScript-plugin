@@ -430,6 +430,7 @@ export interface CompletionStruct extends CompletionAt {
     isLambda: boolean
     isMacro: boolean
     isGenerator: boolean
+    isAnnotation?: boolean // function/structure annotation, not a type
     gen: boolean
 }
 
