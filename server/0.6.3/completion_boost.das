@@ -485,7 +485,7 @@ def parse_module(var res : CompletionContext; mod : rtti::Module?) {
 
     var inscope funcCppNames : table<string; string>
     mod |> module_for_each_function() $(f) {
-        funcCppNames |> insert(f.name, clone_string(f.cppName))
+        funcCppNames |> insert(string(f.name), clone_string(f.cppName))
     }
 
     mod |> for_each_generic() $(f) {
