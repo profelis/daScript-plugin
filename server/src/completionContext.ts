@@ -378,3 +378,403 @@ export function findTypePosition(textBefore: string): TypePosition | null {
 	}
 	return isTypeExpected(tokens, end) ? { mod } : null
 }
+
+export interface ScopeVariable {
+	name: string
+	line: number
+	/** declared type, empty when it's inferred */
+	type: string
+	/** module level variable */
+	global: boolean
+}
+
+export interface CodeScope {
+	/** visible variables, inner ones hide outer ones with the same name */
+	variables: ScopeVariable[]
+	/** class or structure when the cursor is inside of its method */
+	className: string
+}
+
+/** Vars of a header (`def`, `for`, `$()`, etc) which wait for the body */
+interface PendingScope {
+	vars: ScopeVariable[]
+	isolated?: boolean
+	structName?: string
+	isStruct?: boolean
+	methodOf?: string
+	isLetBlock?: boolean
+}
+
+interface Frame extends PendingScope {
+	bracket: string // '' for indented block, 'root' for the file
+	indent: number // -1 - unknown yet
+	exprVars: ScopeVariable[] // arguments of `$(a) => expr`, live until the end of the expression
+	letVars: ScopeVariable[] // `let` which isn't finished yet, not visible in its own initializer
+	forVars?: ScopeVariable[] // for (vars in ...)
+}
+
+const DECLARATION_MODIFIERS = new Set(['private', 'public', 'sealed', 'template', 'abstract', 'shared', 'static', 'override'])
+const NOT_CONTINUED_AFTER = new Set([')', ']', '}', '{', ';', '?', '>', '#', '++', '--', '$', '@', '@@', '<|', '&'])
+const NOT_CONTINUATION = new Set(['(', '[', '{', '}', '$', '@', '@@', '-', '!', '~', '*', '++', '--', '<|', '::', '"'])
+
+/** Is the line which starts with `tok` a continuation of the previous line */
+function isContinuedLine(prev: CodeToken, tok: CodeToken): boolean {
+	if (prev?.kind === 'op' && !NOT_CONTINUED_AFTER.has(prev.text))
+		return true
+	return tok.kind === 'op' && tok.text !== '' && !NOT_CONTINUATION.has(tok.text)
+}
+
+function isGen2(tokens: CodeToken[], defaultGen2: boolean): boolean {
+	let res = defaultGen2
+	for (let i = 1; i < tokens.length; i++) {
+		if (tokens[i].text === 'gen2' && tokens[i - 1].text === 'options')
+			res = !(tokens[i + 1]?.text === '=' && tokens[i + 2]?.text === 'false')
+	}
+	return res
+}
+
+function closingBracket(tokens: CodeToken[], open: number): number {
+	let depth = 0
+	for (let i = open; i < tokens.length; i++) {
+		if (tokens[i].kind !== 'op')
+			continue
+		if (OPEN_BRACKETS.includes(tokens[i].text))
+			depth++
+		else if (CLOSE_BRACKETS.includes(tokens[i].text) && --depth === 0)
+			return i
+	}
+	return -1
+}
+
+/** Reads `a, b aka c, (d, e)`, returns index of the first token after names */
+function readNames(tokens: CodeToken[], start: number, res: ScopeVariable[]): number {
+	let i = start
+	for (; i < tokens.length; i++) {
+		const tok = tokens[i]
+		if (tok.text === '@' && tokens[i + 1]?.kind === 'id') // annotation
+			i++
+		else if (tok.kind === 'id') {
+			if (tok.text === 'in')
+				break
+			if (!['var', 'let', 'inscope', 'aka', 'const'].includes(tok.text))
+				res.push({ name: tok.text, line: tok.line, type: '', global: false })
+		}
+		else if (tok.text !== ',' && tok.text !== '(' && tok.text !== ')')
+			break
+	}
+	return i
+}
+
+function readType(tokens: CodeToken[], start: number, stop: (tok: CodeToken) => boolean): { type: string, end: number } {
+	let type = ''
+	let depth = 0
+	let prev: CodeToken = null
+	let i = start
+	for (; i < tokens.length; i++) {
+		const tok = tokens[i]
+		if (depth === 0 && stop(tok))
+			break
+		if (['<', '(', '['].includes(tok.text))
+			depth++
+		else if (['>', ')', ']'].includes(tok.text) && --depth < 0)
+			break
+		if (prev && (prev.kind === 'id' && tok.kind === 'id' || prev.text === ';' || prev.text === ',' || prev.text === ':' || tok.text === ':'))
+			type += ' '
+		type += tok.text
+		prev = tok
+	}
+	return { type, end: i }
+}
+
+const INIT_OPS = ['=', '<-', ':=']
+
+/** Reads arguments between brackets: `a, b : int; var c : float = 1.0` */
+function readArguments(tokens: CodeToken[], open: number, close: number): ScopeVariable[] {
+	const res: ScopeVariable[] = []
+	const args = tokens.slice(open + 1, close)
+	let i = 0
+	while (i < args.length) {
+		const names: ScopeVariable[] = []
+		i = readNames(args, i, names)
+		if (args[i]?.text === ':') {
+			const { type, end } = readType(args, i + 1, tok => tok.text === ';' || tok.text === ',' || INIT_OPS.includes(tok.text))
+			names.forEach(it => it.type = type)
+			i = end
+		}
+		res.push(...names)
+		// default value
+		let depth = 0
+		for (; i < args.length; i++) {
+			const text = args[i].text
+			if (OPEN_BRACKETS.includes(text))
+				depth++
+			else if (CLOSE_BRACKETS.includes(text))
+				depth--
+			else if (depth === 0 && (text === ';' || text === ','))
+				break
+		}
+		i++
+	}
+	return res
+}
+
+/**
+ * Finds variables visible at the end of `textBefore`.
+ * Blocks are detected by brackets (gen2) or by brackets and indentation (gen1).
+ */
+export function findScope(textBefore: string, defaultGen2: boolean): CodeScope {
+	const code = textBefore.replace(/[\w`]+$/, '')
+	const { tokens } = tokenize(code)
+	const gen2 = isGen2(tokens, defaultGen2)
+	// the cursor itself, it closes finished blocks in gen1
+	const lastLine = code.substring(code.lastIndexOf('\n') + 1)
+	tokens.push({ text: '', kind: 'op', line: 0, indent: lastLine.length, first: lastLine.trim().length === 0 })
+
+	const newFrame = (bracket: string, indent: number, scope?: PendingScope): Frame =>
+		({ vars: [], ...scope, bracket, indent, exprVars: [], letVars: [] })
+	const frames: Frame[] = [newFrame('root', 0)]
+	let pending: PendingScope = null
+	const top = () => frames[frames.length - 1]
+
+	function endStatement() {
+		const frame = top()
+		frame.vars.push(...frame.letVars)
+		frame.letVars = []
+		frame.exprVars = []
+	}
+
+	function closeFrame(brackets: string[]) {
+		for (let i = frames.length - 1; i > 0; i--) {
+			if (brackets.includes(frames[i].bracket)) {
+				frames.length = i
+				return
+			}
+			if (frames[i].bracket !== '')
+				return // broken code, ignore the bracket
+		}
+	}
+
+	/** returns index of the last consumed token */
+	function readLet(start: number): number {
+		const names: ScopeVariable[] = []
+		let i = readNames(tokens, start, names)
+		if (tokens[i]?.text === ':') {
+			const { type, end } = readType(tokens, i + 1, tok => tok.first || tok.text === ';' || tok.text === ',' || tok.text === '' || INIT_OPS.includes(tok.text))
+			names.forEach(it => it.type = type)
+			i = end
+		}
+		const frame = top()
+		names.forEach(it => it.global = frames.length === 1)
+		frame.letVars.push(...names)
+		return i - 1
+	}
+
+	for (let i = 0; i < tokens.length; i++) {
+		const tok = tokens[i]
+		const next = tokens[i + 1]
+		const inStatements = ['', 'root', '{'].includes(top().bracket)
+
+		if (tok.first && inStatements && !isContinuedLine(tokens[i - 1], tok)) {
+			if (gen2 || tok.text === '}') {
+				endStatement()
+				if (tok.text !== '{')
+					pending = null
+			}
+			else {
+				while (top().bracket === '' && tok.indent < top().indent) {
+					endStatement()
+					frames.pop()
+				}
+				if (top().indent < 0)
+					top().indent = tok.indent
+				if (tok.indent > top().indent) {
+					// unfinished `let` stays in the outer frame
+					frames.push(newFrame('', tok.indent, pending))
+					pending = null
+				}
+				else {
+					endStatement()
+					if (tok.text !== '{')
+						pending = null
+				}
+			}
+			if (top().isLetBlock && (tok.kind === 'id' || tok.text === '(' || tok.text === '@')) {
+				i = readLet(i)
+				continue
+			}
+		}
+
+		if (tok.kind === 'op') {
+			switch (tok.text) {
+				case '{':
+					frames.push(newFrame('{', -1, pending))
+					pending = null
+					if (top().isLetBlock && next.kind === 'id' && !next.first)
+						i = readLet(i + 1)
+					break
+				case INTERPOLATION:
+				case '(':
+				case '[':
+					frames.push(newFrame(tok.text, -1))
+					break
+				case '}':
+					closeFrame(['{', INTERPOLATION])
+					break
+				case ']':
+					closeFrame(['['])
+					break
+				case ')': {
+					const vars = top().forVars
+					closeFrame(['('])
+					if (!vars)
+						break
+					if (next.text === '{' || next.first)
+						pending = { vars }
+					else if (next.text === ';' || next.text === ',') // comprehension
+						top().vars.push(...vars)
+					else
+						top().exprVars.push(...vars)
+					break
+				}
+				case ';':
+					if (inStatements) {
+						endStatement()
+						if (top().isLetBlock && !next.first && next.kind === 'id')
+							i = readLet(i + 1)
+					}
+					else
+						top().exprVars = []
+					break
+				case ',':
+					top().exprVars = []
+					// let a = 1, b = 2
+					if (top().letVars.length > 0 && next.kind === 'id' && [':', ',', ...INIT_OPS].includes(tokens[i + 2]?.text)) {
+						endStatement()
+						i = readLet(i + 1)
+					}
+					break
+				case '=>':
+					if (pending) {
+						if (pending.isolated)
+							frames.push(newFrame('', tok.indent, pending))
+						else
+							top().exprVars.push(...pending.vars)
+						pending = null
+					}
+					break
+				case '$':
+				case '@':
+				case '@@': {
+					let open = i + 1
+					if (tokens[open].text === '[' || (tokens[open].text === 'capture' && tokens[open + 1]?.text === '(')) {
+						const close = closingBracket(tokens, tokens[open].text === '[' ? open : open + 1)
+						if (close < 0)
+							break
+						open = close + 1
+					}
+					// functions don't capture variables
+					pending = { vars: [], isolated: tok.text === '@@' }
+					if (tokens[open]?.text === '(') {
+						const close = closingBracket(tokens, open)
+						if (close < 0) {
+							pending = null
+							break
+						}
+						pending.vars = readArguments(tokens, open, close)
+						i = close
+					}
+					else if (tokens[open]?.kind === 'id' || tok.text === '@@')
+						pending = null
+					break
+				}
+			}
+			continue
+		}
+		if (tok.kind !== 'id' || ['.', '?.', '->', '::'].includes(tokens[i - 1]?.text))
+			continue
+
+		switch (tok.text) {
+			case 'def': {
+				let open = i + 1
+				while (tokens[open].text !== '(' && tokens[open].text !== '' && !tokens[open].first && !['{', '=>', ':'].includes(tokens[open].text))
+					open++
+				if (tokens[open].text === '(' && tokens[open - 1].text === 'operator') // def operator ()(args)
+					open += 2
+				const owner = frames.slice().reverse().find(it => it.isStruct)
+				pending = { vars: [], isolated: true, methodOf: owner?.structName }
+				if (owner)
+					pending.vars.push({ name: 'self', line: tok.line, type: owner.structName, global: false })
+				if (tokens[open]?.text === '(') {
+					const close = closingBracket(tokens, open)
+					if (close < 0) {
+						i = open - 1
+						pending = null
+						break
+					}
+					pending.vars.push(...readArguments(tokens, open, close))
+					i = close
+				}
+				else
+					i = open - 1
+				break
+			}
+			case 'struct':
+			case 'class':
+			case 'enum':
+			case 'bitfield':
+			case 'variant':
+			case 'tuple': {
+				let name = i + 1
+				while (DECLARATION_MODIFIERS.has(tokens[name]?.text))
+					name++
+				if (tokens[name]?.kind === 'id' && (i === 0 || tok.first || tokens[i - 1].text === ']' || tokens[i - 1].text === ';'))
+					pending = { vars: [], isStruct: true, structName: tokens[name].text }
+				break
+			}
+			case 'let':
+			case 'var':
+			case 'assume':
+				if (top().isStruct || !inStatements)
+					break
+				if (next.text === '{' || (next.first && next.indent > tok.indent && next.text !== ''))
+					pending = { vars: [], isLetBlock: true }
+				else
+					i = readLet(i + 1)
+				break
+			case 'for': {
+				const vars: ScopeVariable[] = []
+				const end = readNames(tokens, i + 1, vars)
+				if (tokens[end]?.text !== 'in')
+					break
+				if (next.text === '(') {
+					frames.push(newFrame('(', -1))
+					top().forVars = vars
+				}
+				else if (tokens[i - 1] && ['[', '{'].includes(tokens[i - 1].text) && !tok.first)
+					top().vars.push(...vars) // gen1 comprehension
+				else
+					pending = { vars }
+				i = end
+				break
+			}
+		}
+	}
+
+	const visible = new Map<string, ScopeVariable>()
+	let className = ''
+	let hidden = false
+	for (let i = frames.length - 1; i >= 0; i--) {
+		const frame = frames[i]
+		if (hidden && i > 0)
+			continue
+		for (const vars of [frame.exprVars, frame.vars]) {
+			for (let j = vars.length - 1; j >= 0; j--) {
+				if (vars[j].name !== '_' && !visible.has(vars[j].name))
+					visible.set(vars[j].name, vars[j])
+			}
+		}
+		className = className || frame.methodOf || ''
+		hidden = hidden || !!frame.isolated
+	}
+	return { variables: [...visible.values()], className }
+}
