@@ -1850,7 +1850,8 @@ async function getDocumentDataFast(uri: string): Promise<FixedValidationResult> 
 	if (dataAfterWait)
 		return dataAfterWait
 
-	await updateTextDocumentData(TextDocument.create(uri, 'dascript', 1, ''))
+	// the request can arrive before validation of the opened document is queued
+	await updateTextDocumentData(documents.get(uri) ?? TextDocument.create(uri, 'dascript', 1, ''))
 
 	return validatingResults.get(uri)
 }
