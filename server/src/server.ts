@@ -2317,6 +2317,9 @@ async function validateTextDocumentInternal(key: string, textDocument: TextDocum
 				console.log('"""', args, '"""')
 			}
 			for (const [uri, diags] of diagnostics.entries()) {
+				// internal file, its name is not a valid uri and some clients fail on it
+				if (uri === globalCompletionFile.uri)
+					continue
 				connection.sendDiagnostics({ uri: uri, diagnostics: diags })
 			}
 			resolve()
