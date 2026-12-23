@@ -6,7 +6,7 @@ import {
 	ColorInformation,
 	ColorPresentation,
 	ColorPresentationParams,
-	CompletionItem, CompletionItemKind,
+	CompletionItem, CompletionItemKind, CompletionList, CompletionParams,
 	Diagnostic,
 	DiagnosticSeverity,
 	DiagnosticTag,
@@ -971,7 +971,7 @@ function getScopeCompletionItems(fileData: FixedValidationResult, textBefore: st
 	return [...res.values()]
 }
 
-connection.onCompletion(async (textDocumentPosition) => {
+async function getCompletionItems(textDocumentPosition: CompletionParams): Promise<CompletionItem[]> {
 	const doc = documents.get(textDocumentPosition.textDocument.uri)
 	if (!doc)
 		return getGlobalCompletionItems()
@@ -1172,6 +1172,22 @@ connection.onCompletion(async (textDocumentPosition) => {
 		return items
 	}
 	return getExpressionItems()
+}
+
+connection.onCompletion(async (params) => {
+	const items = await getCompletionItems(params)
+	if (!items)
+		return items
+	const pos = params.position
+	const line = documents.get(params.textDocument.uri)?.getText(Range.create(Position.create(pos.line, 0), pos)) ?? ''
+	const word = /\w*$/.exec(line)[0]
+	if (word.startsWith('__'))
+		return items
+	// names with `__` are reserved for the compiler and macros, show them only when `__` is typed
+	const visible = items.filter(it => !it.label.startsWith('__'))
+	// clients filter the first list while typing, ask them to request it again if `__` is still possible
+	const isIncomplete = visible.length !== items.length && (word === '' || word === '_')
+	return CompletionList.create(visible, isIncomplete)
 })
 
 connection.onHover(async (textDocumentPosition) => {
