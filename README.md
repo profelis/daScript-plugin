@@ -22,6 +22,54 @@ Plugin for scripting language [daScript](https://dascript.org/)
 - Semantic highlighting
 - Inlay hints (type name hint, parameter name hint, return type hint)
 
+## Neovim
+
+The language server works without VS Code. It needs Node.js and Neovim 0.11 or newer.
+
+Build the server:
+
+```sh
+git clone https://github.com/profelis/daScript-plugin.git
+cd daScript-plugin
+npm install
+npm run compile
+```
+
+Add to `init.lua`, with your own paths:
+
+```lua
+vim.filetype.add({ extension = { das = 'dascript' } })
+
+vim.lsp.config('dascript', {
+  cmd = { 'node', '/path/to/daScript-plugin/server/out/server.js', '--stdio' },
+  filetypes = { 'dascript' },
+  root_markers = { '.git' },
+  settings = {
+    dascript = {
+      compiler = '/path/to/daslang',
+    },
+  },
+})
+vim.lsp.enable('dascript')
+```
+
+`compiler` is `daslang` from `PATH` by default. Other settings are optional and have the same names and defaults as in VS Code, for example `dascript.project.file` is `project = { file = '...' }`.
+
+Completion is available with `<C-x><C-o>`. To open it automatically after `.`:
+
+```lua
+vim.api.nvim_create_autocmd('LspAttach', {
+  callback = function(ev)
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if client and client.name == 'dascript' then
+      vim.lsp.completion.enable(true, client.id, ev.buf, { autotrigger = true })
+    end
+  end,
+})
+```
+
+If something goes wrong, check `:checkhealth vim.lsp` and the log file from `:lua print(vim.lsp.log.get_filename())`.
+
 ## Development
 
 - run `npm install` in this folder. This installs all necessary npm modules in both the client and server folder
