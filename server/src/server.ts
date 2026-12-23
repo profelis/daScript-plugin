@@ -2463,7 +2463,7 @@ function storeValidationResult(settings: DasSettings, doc: TextDocument, res: Va
 		const completionMap = new Array<Map<string, CompletionItem>>()
 		for (const name of fixedResults.builtinMods) {
 			modules.add(name)
-			if (isGlobalCompletion)
+			if (isGlobalCompletion && isCompletableName(name)) // skip $
 				addCompletionItem(completionMap, {
 					label: name,
 					kind: CompletionItemKind.Module,
