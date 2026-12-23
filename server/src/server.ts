@@ -41,7 +41,7 @@ import {
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process'
 import { URI } from 'vscode-uri'
 import { AtToRange, AtToUri, BEFORE_ALL_SORT, BaseType, Brackets, CompletionAt, CompletionEnum, CompletionResult, CompletionStruct, DasToken, Delimiter, EXTENSION_FN_SORT, FIELD_SORT, FixedValidationResult, MODULE_SORT, ModuleRequirement, OPERATOR_SORT, PROPERTY_PREFIX, PROPERTY_SORT, TokenKind, ValidationResult, addUniqueLocation, addValidLocation, closedBracketPos, describeToken, enumDetail, enumDocs, enumValueDetail, enumValueDocs, findEnum, findFunction, findStruct, findTypeDecl, findTypeDef, findTypeDefNoMod, fixPropertyName, funcArgDetail, funcArgDocs, funcDetail, funcDocs, getParentStruct, globalDetail, globalDocs, isPositionLess, isPositionLessOrEqual, isRangeEqual, isRangeLengthZero, isRangeLess, isRangeZeroEmpty, isSpaceChar, isValidIdChar, isValidLocation, posInRange, primitiveBaseType, rangeCenter, rangeLength, tdkName, structDetail, structDocs, structFieldDetail, structFieldDocs, typeDeclCompletion, typeDeclDefinition, typeDeclDetail, typeDeclDocs, typeDeclFieldDetail, typeDeclIter, typedeclAssignOperator, typedefDetail, typedefDocs, CompletionTypeDef, CompletionFunction } from './completion'
-import { DasSettings, defaultSettings, documentSettings } from './dasSettings'
+import { DasSettings, defaultSettings, documentSettings, mergePushedSettings, mergeSettings } from './dasSettings'
 import path = require('path')
 import fs = require('fs')
 import os = require('os')
@@ -88,7 +88,7 @@ const validatingResults: Map<string/*uri*/, FixedValidationResult> = new Map()
 const autoFormatResult: Map<string/*uri*/, string> = new Map()
 
 // The workspace folder this server is operating on
-let workspaceFolders: WorkspaceFolder[] | null
+let workspaceFolders: WorkspaceFolder[] = []
 
 let hasConfigurationCapability = false
 let hasWorkspaceFolderCapability = false
@@ -125,7 +125,7 @@ function mangleFileUri(uri: DocumentUri, version?: number): string {
 }
 
 function debugWsFolders() {
-	return workspaceFolders ? workspaceFolders.map(f => f.name).join(', ') : ''
+	return workspaceFolders.map(f => f.name).join(', ')
 }
 
 // did change content will be called on open and on change
@@ -168,7 +168,9 @@ documents.onDidClose(e => {
 documents.listen(connection)
 
 connection.onInitialize((params) => {
+	// clients may open a single file without any folder
 	workspaceFolders = params.workspaceFolders
+		?? (params.rootUri ? [{ uri: params.rootUri, name: path.basename(URI.parse(params.rootUri).fsPath) }] : [])
 	console.log(`[Server(${process.pid}) ${debugWsFolders()}] Started and initialize received`)
 
 	const capabilities = params.capabilities
@@ -1564,10 +1566,7 @@ connection.onInitialized(async () => {
 		})
 	}
 
-	const config = await connection.workspace.getConfiguration({
-		scopeUri: 'resource',
-		section: 'dascript'
-	})
+	const config = await fetchSettings('resource')
 
 	if (config?.project?.scanWorkspace) {
 		validateWorkspaceCommand({})
@@ -1596,7 +1595,7 @@ connection.onDidChangeConfiguration(change => {
 		console.log('Resetting document settings due to configuration change')
 		documentSettings.clear()
 	} else {
-		globalSettings = <DasSettings>((change.settings || defaultSettings))
+		globalSettings = mergePushedSettings(change.settings)
 	}
 	versionScriptDirCache.clear()
 
@@ -1604,16 +1603,25 @@ connection.onDidChangeConfiguration(change => {
 	updateValidationQueueSettings()
 })
 
+async function fetchSettings(scopeUri: string): Promise<DasSettings> {
+	if (!hasConfigurationCapability)
+		return globalSettings
+	try {
+		return mergeSettings(await connection.workspace.getConfiguration({ scopeUri: scopeUri, section: 'dascript' }))
+	}
+	catch (e) {
+		console.error('Failed to get configuration, using defaults', e)
+		return mergeSettings(null)
+	}
+}
+
 function getDocumentSettings(resource: string): Thenable<DasSettings> {
 	if (!hasConfigurationCapability) {
 		return Promise.resolve(globalSettings)
 	}
 	let result = documentSettings.get(resource)
 	if (!result) {
-		result = connection.workspace.getConfiguration({
-			scopeUri: resource,
-			section: 'dascript'
-		})
+		result = fetchSettings(resource)
 		documentSettings.set(resource, result)
 	}
 	return result
@@ -1739,7 +1747,7 @@ let globalMaxConcurrency = 10
 const globalValidatingQueue = new ValidatingQueue(globalMaxConcurrency)
 
 async function updateValidationQueueSettings(): Promise<void> {
-	if (workspaceFolders && workspaceFolders.length > 0) {
+	if (workspaceFolders.length > 0) {
 		const settings = await getDocumentSettings(workspaceFolders[0].uri)
 		const maxConcurrency = settings.validationConcurrency || 10
 
@@ -1791,10 +1799,7 @@ async function getDocumentDataFast(uri: string): Promise<FixedValidationResult> 
 
 async function validateWorkspaceCommand(args: any = {}): Promise<void> {
 
-	const config = await connection.workspace.getConfiguration({
-		scopeUri: 'resource',
-		section: 'dascript'
-	})
+	const config = await fetchSettings('resource')
 
 	const params = setWorkspaceValidationParams(config)
 
@@ -1814,10 +1819,7 @@ async function validateWorkspaceCommand(args: any = {}): Promise<void> {
 }
 
 async function clearCachedValidationDataCommand(): Promise<void> {
-	const config = await connection.workspace.getConfiguration({
-		scopeUri: 'resource',
-		section: 'dascript'
-	})
+	const config = await fetchSettings('resource')
 
 	const params = setWorkspaceValidationParams(config)
 
@@ -2057,7 +2059,7 @@ async function validateTextDocumentInternal(key: string, textDocument: TextDocum
 	fs.writeFileSync(tempFilePath, textDocument.getText())
 	fs.writeFileSync(resultFilePath, '')
 
-	const workspaceFolder = URI.parse(workspaceFolders![0].uri).fsPath
+	const workspaceFolder = workspaceFolders.length > 0 ? URI.parse(workspaceFolders[0].uri).fsPath : path.dirname(filePath)
 	let compiler = settings.compiler
 	if (compiler) {
 		compiler = compiler.replace('${workspaceFolder}', workspaceFolder)
