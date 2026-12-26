@@ -871,7 +871,7 @@ const BASIC_TYPES = ['bool', 'void', 'string', 'auto', 'int', 'int2', 'int3', 'i
 	'lambda', 'int8', 'uint8', 'int16', 'uint16', 'tuple', 'variant']
 
 // they are keywords in the common list
-const CONTAINER_TYPES = ['array', 'table', 'iterator', 'smart_ptr', 'fixed_array']
+const CONTAINER_TYPES = ['array', 'table', 'iterator', 'smart_ptr', 'fixed_array', 'typedecl']
 
 /** Types, aliases, enums and modules, one item for each name. With `mod` - only types of this module */
 function getTypeCompletionItems(fileData: FixedValidationResult, mod: string): CompletionItem[] {
@@ -2078,7 +2078,8 @@ async function validateTextDocument(textDocument: TextDocument, extra: { autoFor
 	const priority = fileUri == globalCompletionFile.uri ? 10 : 0
 
 	const filePath = URI.parse(fileUri).fsPath
-	const tempFilePrefix = `${stringHashCode(fileUri).toString(16)}_${validateId.toString(16)}_${fileVersion.toString(16)}`
+	// tmpdir is shared by all servers (one per workspace folder), pid keeps their files apart
+	const tempFilePrefix = `${process.pid.toString(16)}_${stringHashCode(fileUri).toString(16)}_${validateId.toString(16)}_${fileVersion.toString(16)}`
 	const tempFileName = `${tempFilePrefix}_${path.basename(filePath)}`
 	const resultFileName = `${tempFileName}_res`
 	validateId++
