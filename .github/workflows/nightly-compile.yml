@@ -82,3 +82,15 @@ jobs:
             echo "::endgroup::"
           done
           exit $rc
+
+      - name: Setup Node.js
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Test the server with the latest daslang
+        if: ${{ !cancelled() }}
+        run: |
+          npm ci
+          DASLANG="$GITHUB_WORKSPACE/daslang/bin/daslang" npm test
