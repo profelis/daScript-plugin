@@ -543,10 +543,22 @@ export function findScope(textBefore: string, defaultGen2: boolean): CodeScope {
 		frame.exprVars = []
 	}
 
+	/** Removes frames[idx] and all frames inside of it */
+	function popFrames(idx: number) {
+		const frame = frames[idx]
+		frames.length = idx
+		// `let` block isn't a scope, its variables are visible after it
+		if (frame.isLetBlock) {
+			const vars = [...frame.vars, ...frame.letVars]
+			vars.forEach(it => it.global = idx === 1)
+			top().vars.push(...vars)
+		}
+	}
+
 	function closeFrame(brackets: string[]) {
 		for (let i = frames.length - 1; i > 0; i--) {
 			if (brackets.includes(frames[i].bracket)) {
-				frames.length = i
+				popFrames(i)
 				return
 			}
 			if (frames[i].bracket !== '')
@@ -583,7 +595,7 @@ export function findScope(textBefore: string, defaultGen2: boolean): CodeScope {
 			else {
 				while (top().bracket === '' && tok.indent < top().indent) {
 					endStatement()
-					frames.pop()
+					popFrames(frames.length - 1)
 				}
 				if (top().indent < 0)
 					top().indent = tok.indent
