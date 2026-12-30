@@ -16,3 +16,6 @@ client/node_modules/**
 !client/node_modules/balanced-match/**
 **/.cache/**
 server/test/**
+CLAUDE.md
+.claude/**
+.github/**
