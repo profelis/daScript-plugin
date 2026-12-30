@@ -1,0 +1,61 @@
+name: tests
+
+on:
+  push:
+    branches: [v2]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # released compiler, the latest master is checked by nightly-compile
+      DASLANG_VERSION: v0.6.5
+      DASLANG_SHA256: 200729d7506a1d799f0c63d270ffa13f4c4409375a02e16d911c8e70e990ee2c
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Cache daslang
+        id: daslang
+        uses: actions/cache@v4
+        with:
+          path: ~/daslang_bundle
+          key: daslang-${{ runner.os }}-${{ env.DASLANG_SHA256 }}
+
+      - name: Download daslang
+        if: steps.daslang.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/daslang.zip" \
+            "https://github.com/GaijinEntertainment/daScript/releases/download/$DASLANG_VERSION/daslang-bundle-linux-x86_64.zip"
+          echo "$DASLANG_SHA256  $RUNNER_TEMP/daslang.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/daslang.zip" -d ~
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # tests fail instead of being skipped when DASLANG can't be started
+      - name: Test
+        run: |
+          export DASLANG="$HOME/daslang_bundle/bin/daslang"
+          "$DASLANG" --version
+          npm test
